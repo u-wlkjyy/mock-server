@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Mockserver</title>
+    <link rel="stylesheet" href="/mockserver/app.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark">M</div>
+          <div>
+            <h1>Mockserver</h1>
+            <p>localhost:3600</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span id="connectionStatus" class="connection" data-state="connecting">连接中</span>
+          <button id="clearButton" class="button" type="button">清空记录</button>
+        </div>
+      </header>
+
+      <main class="main-layout">
+        <section class="list-panel" aria-label="请求记录">
+          <div class="list-toolbar">
+            <div>
+              <span id="recordCount" class="record-count">0</span>
+              <span class="toolbar-label">条记录</span>
+            </div>
+            <div id="lastUpdated" class="last-updated">--</div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="time-col">时间</th>
+                  <th class="method-col">方法</th>
+                  <th>URL</th>
+                  <th class="mode-col">模式</th>
+                  <th>Mock</th>
+                  <th class="size-col">Body</th>
+                  <th class="action-col">操作</th>
+                </tr>
+              </thead>
+              <tbody id="recordsBody">
+                <tr>
+                  <td class="empty-cell" colspan="7">暂无请求记录</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <aside class="detail-panel" aria-label="请求详情">
+          <div class="detail-header">
+            <div class="detail-title-block">
+              <span id="detailMethod" class="method-badge method-empty">--</span>
+              <h2 id="detailTitle">未选择请求</h2>
+            </div>
+            <button id="closeDetailButton" class="icon-button" type="button" aria-label="关闭详情" title="关闭详情">x</button>
+          </div>
+
+          <div id="detailEmpty" class="detail-empty">暂无详情</div>
+
+          <div id="detailContent" class="detail-content" hidden>
+            <dl class="meta-grid">
+              <div>
+                <dt>状态</dt>
+                <dd id="detailStatus">--</dd>
+              </div>
+              <div>
+                <dt>模式</dt>
+                <dd id="detailMode">--</dd>
+              </div>
+              <div>
+                <dt>Mock</dt>
+                <dd id="detailMock">--</dd>
+              </div>
+              <div>
+                <dt>Body</dt>
+                <dd id="detailBodySize">--</dd>
+              </div>
+            </dl>
+
+            <section class="detail-block">
+              <h3>Headers</h3>
+              <pre id="headersText"></pre>
+            </section>
+
+            <section class="detail-block">
+              <h3>Query</h3>
+              <pre id="queryText"></pre>
+            </section>
+
+            <section class="detail-block">
+              <h3>Request Body</h3>
+              <pre id="bodyText"></pre>
+            </section>
+
+            <section class="detail-block">
+              <h3>Parsed JSON</h3>
+              <pre id="bodyJsonText"></pre>
+            </section>
+
+            <section class="detail-block">
+              <h3>Response Headers</h3>
+              <pre id="responseHeadersText"></pre>
+            </section>
+
+            <section class="detail-block">
+              <h3>Header Files</h3>
+              <pre id="responseHeaderFilesText"></pre>
+            </section>
+
+            <section class="detail-block">
+              <h3>Response Body</h3>
+              <pre id="responseBodyText"></pre>
+            </section>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+    <script src="/mockserver/app.js"></script>
+  </body>
+</html>

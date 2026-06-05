@@ -17,12 +17,14 @@
           </div>
         </div>
         <div class="topbar-actions">
+          <button id="recordsViewButton" class="button is-active" type="button">请求记录</button>
+          <button id="editorViewButton" class="button" type="button">Mock 编辑</button>
           <span id="connectionStatus" class="connection" data-state="connecting">连接中</span>
           <button id="clearButton" class="button" type="button">清空记录</button>
         </div>
       </header>
 
-      <main class="main-layout">
+      <main id="recordsView" class="main-layout">
         <section class="list-panel" aria-label="请求记录">
           <div class="list-toolbar">
             <div>
@@ -121,6 +123,59 @@
             </section>
           </div>
         </aside>
+      </main>
+
+      <main id="editorView" class="editor-layout" hidden>
+        <section class="mock-files-panel" aria-label="Mock 文件">
+          <div class="editor-toolbar">
+            <div>
+              <strong>Mock 文件</strong>
+              <span id="mockFileCount" class="toolbar-label">0 个</span>
+            </div>
+            <button id="refreshMockFilesButton" class="button" type="button">刷新</button>
+          </div>
+          <div id="mockFilesList" class="mock-files-list"></div>
+        </section>
+
+        <section class="mock-editor-panel" aria-label="Mock 编辑器">
+          <div class="create-form">
+            <label>
+              <span>路径</span>
+              <input id="createPathInput" type="text" placeholder="/DataCenter/saveFlowData">
+            </label>
+            <label>
+              <span>请求方式</span>
+              <select id="createMethodSelect">
+                <option value="ANY">Any</option>
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+                <option value="PUT">PUT</option>
+                <option value="PATCH">PATCH</option>
+                <option value="DELETE">DELETE</option>
+                <option value="OPTIONS">OPTIONS</option>
+                <option value="HEAD">HEAD</option>
+              </select>
+            </label>
+            <label>
+              <span>类型</span>
+              <select id="createTypeSelect">
+                <option value="static">静态</option>
+                <option value="dynamic">动态</option>
+              </select>
+            </label>
+            <button id="createMockButton" class="button" type="button">创建</button>
+          </div>
+
+          <div class="editor-head">
+            <div>
+              <strong id="selectedMockPath">未选择文件</strong>
+              <div id="editorStatus" class="toolbar-label">选择或创建一个 mock 文件</div>
+            </div>
+            <button id="saveMockButton" class="button" type="button" disabled>保存</button>
+          </div>
+
+          <textarea id="mockEditor" class="mock-editor" spellcheck="false" disabled></textarea>
+        </section>
       </main>
     </div>
 

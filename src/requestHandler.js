@@ -1,4 +1,5 @@
-const fs = require('fs/promises');
+const fs = require('fs');
+const fsp = require('fs/promises');
 const { randomUUID } = require('crypto');
 const { setCorsHeaders } = require('./http');
 const { getHeaderValue, readMockResponseHeaders, setHeaderValue } = require('./mockHeaders');
@@ -49,6 +50,44 @@ function sendBody(req, res, body) {
   res.end(body);
 }
 
+function sendResponse(req, res, response) {
+  if (typeof response.bodySize === 'number' && !res.hasHeader('Content-Length')) {
+    res.setHeader('Content-Length', response.bodySize);
+  }
+
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+
+  if (response.streamPath) {
+    const stream = fs.createReadStream(response.streamPath);
+
+    stream.on('error', (error) => {
+      console.error('Stream response error:', error);
+
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+
+      res.end();
+    });
+
+    stream.pipe(res);
+    return;
+  }
+
+  sendBody(req, res, response.buffer);
+}
+
+function getResponseBodySize(response) {
+  if (typeof response.bodySize === 'number') {
+    return response.bodySize;
+  }
+
+  return response.buffer ? response.buffer.length : 0;
+}
+
 function createRequestHandler({ handleMockserverRoute, recordStore }) {
   return async function handleRequest(req, res) {
     const requestId = randomUUID();
@@ -93,7 +132,7 @@ function createRequestHandler({ handleMockserverRoute, recordStore }) {
               headers: responseHeaders,
               headerFiles: mockHeaders.headerFiles,
               body: scriptResponse.bodyText,
-              bodySize: scriptResponse.buffer.length,
+              bodySize: getResponseBodySize(scriptResponse),
             },
           };
 
@@ -101,7 +140,7 @@ function createRequestHandler({ handleMockserverRoute, recordStore }) {
           recordStore.add(record);
           res.statusCode = scriptResponse.statusCode;
           applyHeaders(res, responseHeaders);
-          sendBody(req, res, scriptResponse.buffer);
+          sendResponse(req, res, scriptResponse);
           return;
         } catch (error) {
           const responseBody = JSON.stringify(
@@ -137,14 +176,13 @@ function createRequestHandler({ handleMockserverRoute, recordStore }) {
         }
       }
 
-      const mockBuffer = await fs.readFile(mockFile.filePath);
+      const mockBuffer = await fsp.readFile(mockFile.filePath);
       const mockText = mockBuffer.toString('utf8');
       const protocolResponse = await normalizeProtocolStringResult(mockText, {
         body: body.text,
         headers: req.headers,
         method: req.method,
       });
-      const responseBuffer = protocolResponse ? protocolResponse.buffer : mockBuffer;
       const responseBody = protocolResponse ? protocolResponse.bodyText : mockText;
       const responseHeaders = {
         'Content-Type': protocolResponse ? protocolResponse.contentType : getMockContentType(mockBuffer),
@@ -161,6 +199,9 @@ function createRequestHandler({ handleMockserverRoute, recordStore }) {
       }
 
       const statusCode = protocolResponse ? protocolResponse.statusCode : 200;
+      const responsePayload = protocolResponse || {
+        buffer: mockBuffer,
+      };
       const record = {
         ...details,
         response: {
@@ -170,7 +211,7 @@ function createRequestHandler({ handleMockserverRoute, recordStore }) {
           headers: responseHeaders,
           headerFiles: mockHeaders.headerFiles,
           body: responseBody,
-          bodySize: responseBuffer.length,
+          bodySize: getResponseBodySize(responsePayload),
         },
       };
 
@@ -178,7 +219,7 @@ function createRequestHandler({ handleMockserverRoute, recordStore }) {
       recordStore.add(record);
       res.statusCode = statusCode;
       applyHeaders(res, responseHeaders);
-      sendBody(req, res, responseBuffer);
+      sendResponse(req, res, responsePayload);
       return;
     }
 

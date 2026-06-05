@@ -1,11 +1,18 @@
 (function () {
   const state = {
+    activeView: 'records',
+    mockFiles: [],
     records: [],
+    selectedMockPath: null,
     selectedId: null,
     socket: null,
     reconnectTimer: null,
   };
 
+  const recordsViewButton = document.getElementById('recordsViewButton');
+  const editorViewButton = document.getElementById('editorViewButton');
+  const recordsView = document.getElementById('recordsView');
+  const editorView = document.getElementById('editorView');
   const recordsBody = document.getElementById('recordsBody');
   const recordCount = document.getElementById('recordCount');
   const lastUpdated = document.getElementById('lastUpdated');
@@ -27,6 +34,17 @@
   const responseHeadersText = document.getElementById('responseHeadersText');
   const responseHeaderFilesText = document.getElementById('responseHeaderFilesText');
   const responseBodyText = document.getElementById('responseBodyText');
+  const refreshMockFilesButton = document.getElementById('refreshMockFilesButton');
+  const mockFileCount = document.getElementById('mockFileCount');
+  const mockFilesList = document.getElementById('mockFilesList');
+  const createPathInput = document.getElementById('createPathInput');
+  const createMethodSelect = document.getElementById('createMethodSelect');
+  const createTypeSelect = document.getElementById('createTypeSelect');
+  const createMockButton = document.getElementById('createMockButton');
+  const selectedMockPath = document.getElementById('selectedMockPath');
+  const editorStatus = document.getElementById('editorStatus');
+  const saveMockButton = document.getElementById('saveMockButton');
+  const mockEditor = document.getElementById('mockEditor');
 
   function getRequestUrl(record) {
     return record.fullPath || record.path || '/';
@@ -92,6 +110,28 @@
   function setConnection(stateName, label) {
     connectionStatus.dataset.state = stateName;
     connectionStatus.textContent = label;
+  }
+
+  function setActiveView(viewName) {
+    state.activeView = viewName;
+    const isRecordsView = viewName === 'records';
+
+    recordsView.hidden = !isRecordsView;
+    editorView.hidden = isRecordsView;
+    recordsViewButton.classList.toggle('is-active', isRecordsView);
+    editorViewButton.classList.toggle('is-active', !isRecordsView);
+    clearButton.hidden = !isRecordsView;
+
+    if (!isRecordsView) {
+      loadMockFiles().catch((error) => {
+        setEditorStatus(error.message, true);
+      });
+    }
+  }
+
+  function setEditorStatus(message, isError) {
+    editorStatus.textContent = message;
+    editorStatus.dataset.state = isError ? 'error' : 'idle';
   }
 
   function createCell(className, text) {
@@ -208,6 +248,139 @@
     responseBodyText.textContent = stringify(record.response && record.response.body) || '';
   }
 
+  function renderMockFiles() {
+    mockFilesList.replaceChildren();
+    mockFileCount.textContent = `${state.mockFiles.length} 个`;
+
+    if (!state.mockFiles.length) {
+      const empty = document.createElement('div');
+      empty.className = 'mock-files-empty';
+      empty.textContent = '暂无 mock 文件';
+      mockFilesList.appendChild(empty);
+      return;
+    }
+
+    for (const file of state.mockFiles) {
+      const button = document.createElement('button');
+      button.className = 'mock-file-item';
+      button.type = 'button';
+      button.title = file.path;
+
+      if (file.path === state.selectedMockPath) {
+        button.classList.add('is-selected');
+      }
+
+      const name = document.createElement('span');
+      name.className = 'mock-file-name';
+      name.textContent = file.path;
+
+      const meta = document.createElement('span');
+      meta.className = 'mock-file-meta';
+      meta.textContent = formatBodySize(file.size);
+
+      button.appendChild(name);
+      button.appendChild(meta);
+      button.addEventListener('click', () => {
+        openMockFile(file.path).catch((error) => {
+          setEditorStatus(error.message, true);
+        });
+      });
+      mockFilesList.appendChild(button);
+    }
+  }
+
+  async function requestJson(url, options) {
+    const response = await fetch(url, {
+      cache: 'no-store',
+      ...options,
+      headers: {
+        'content-type': 'application/json',
+        ...(options && options.headers ? options.headers : {}),
+      },
+    });
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || `HTTP ${response.status}`);
+    }
+
+    return data;
+  }
+
+  async function loadMockFiles() {
+    const data = await requestJson('/mockserver/mock-files');
+    state.mockFiles = Array.isArray(data.files) ? data.files : [];
+    renderMockFiles();
+  }
+
+  async function openMockFile(filePath) {
+    const data = await requestJson(`/mockserver/mock-file?path=${encodeURIComponent(filePath)}`);
+    state.selectedMockPath = data.path;
+    selectedMockPath.textContent = data.path;
+    selectedMockPath.title = data.path;
+    mockEditor.value = data.content || '';
+    mockEditor.disabled = false;
+    saveMockButton.disabled = false;
+    setEditorStatus('已加载', false);
+    renderMockFiles();
+  }
+
+  async function createMockFile() {
+    const mockPath = createPathInput.value.trim();
+
+    if (!mockPath) {
+      setEditorStatus('请输入路径', true);
+      createPathInput.focus();
+      return;
+    }
+
+    createMockButton.disabled = true;
+
+    try {
+      const data = await requestJson('/mockserver/mock-file/create', {
+        method: 'POST',
+        body: JSON.stringify({
+          mockPath,
+          method: createMethodSelect.value,
+          type: createTypeSelect.value,
+        }),
+      });
+
+      await loadMockFiles();
+      await openMockFile(data.path);
+      setEditorStatus('已创建', false);
+    } finally {
+      createMockButton.disabled = false;
+    }
+  }
+
+  async function saveMockFile() {
+    if (!state.selectedMockPath) {
+      return;
+    }
+
+    saveMockButton.disabled = true;
+
+    try {
+      const data = await requestJson('/mockserver/mock-file', {
+        method: 'POST',
+        body: JSON.stringify({
+          path: state.selectedMockPath,
+          content: mockEditor.value,
+        }),
+      });
+
+      await loadMockFiles();
+      state.selectedMockPath = data.path;
+      setEditorStatus('已保存', false);
+      saveMockButton.disabled = false;
+      renderMockFiles();
+    } catch (error) {
+      saveMockButton.disabled = false;
+      throw error;
+    }
+  }
+
   function addRecord(record) {
     state.records = [record].concat(state.records.filter((item) => item.requestId !== record.requestId));
 
@@ -279,6 +452,33 @@
     state.selectedId = null;
     renderRecords();
     renderDetail();
+  });
+
+  recordsViewButton.addEventListener('click', () => {
+    setActiveView('records');
+  });
+
+  editorViewButton.addEventListener('click', () => {
+    setActiveView('editor');
+  });
+
+  refreshMockFilesButton.addEventListener('click', () => {
+    loadMockFiles()
+      .then(() => setEditorStatus('已刷新', false))
+      .catch((error) => setEditorStatus(error.message, true));
+  });
+
+  createMockButton.addEventListener('click', () => {
+    createMockFile().catch((error) => {
+      setEditorStatus(error.message, true);
+      createMockButton.disabled = false;
+    });
+  });
+
+  saveMockButton.addEventListener('click', () => {
+    saveMockFile().catch((error) => {
+      setEditorStatus(error.message, true);
+    });
   });
 
   loadRecords().catch(() => {

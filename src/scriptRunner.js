@@ -310,10 +310,10 @@ async function normalizeProtocolStringResult(result, forwardRequestOptions) {
   if (value.startsWith('file://')) {
     const { sourcePath, downloadName } = getDownloadParts(value);
     const filePath = resolveMockFilePath(sourcePath);
-    const buffer = await fs.readFile(filePath);
+    const stat = await fs.stat(filePath);
 
     return {
-      buffer,
+      bodySize: stat.size,
       bodyText: `[file download] ${sourcePath}`,
       contentType: getContentType(filePath),
       headers: {
@@ -321,21 +321,23 @@ async function normalizeProtocolStringResult(result, forwardRequestOptions) {
       },
       protocol: 'file',
       statusCode: 200,
+      streamPath: filePath,
     };
   }
 
   if (value.startsWith('image://')) {
     const sourcePath = value.slice('image://'.length);
     const filePath = resolveMockFilePath(sourcePath);
-    const buffer = await fs.readFile(filePath);
+    const stat = await fs.stat(filePath);
 
     return {
-      buffer,
+      bodySize: stat.size,
       bodyText: `[image] ${sourcePath}`,
       contentType: getContentType(filePath),
       headers: {},
       protocol: 'image',
       statusCode: 200,
+      streamPath: filePath,
     };
   }
 

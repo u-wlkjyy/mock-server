@@ -310,6 +310,24 @@ http://localhost:3600/mockserver
 - 查看 response headers / body
 - 查看命中的 mock 文件和 header sidecar
 - 清空记录
+- 在线查看和编辑 `mock/` 下的 mock 文件
+- 在线新建静态 `.txt` 或动态 `.js` mock
+
+在线新建 mock 时只需要输入访问路径、请求方式和类型：
+
+```text
+路径：/DataCenter/saveFlowData
+请求方式：Any / GET / POST / PUT / PATCH / DELETE / OPTIONS / HEAD
+类型：静态 / 动态
+```
+
+示例：
+
+```text
+/test + Any + 静态     -> mock/test.txt
+/test + GET + 动态     -> mock/test.get.js
+/api/user/ + Any + 静态 -> mock/api/user/index.txt
+```
 
 ## 热更新
 

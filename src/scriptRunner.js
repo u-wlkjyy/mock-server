@@ -2,6 +2,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const vm = require('vm');
 const { MOCK_DIR, SCRIPT_TIMEOUT_MS } = require('./config');
+const { forwardRequest, isForwardResponse } = require('./forward');
 const { getHeaderValue, setHeaderValue } = require('./mockHeaders');
 
 const MIME_TYPES = {
@@ -130,10 +131,15 @@ function createJsonAccessor(value) {
   return accessor;
 }
 
-function createScriptContext(details, requestHeaders) {
+function createScriptContext(details, requestHeaders, method) {
   const query = getQueryParams(details);
   const form = getFormParams(details.body, requestHeaders);
   const json = createJsonAccessor(details.bodyJson);
+  const forwardRequestOptions = {
+    body: details.body,
+    headers: requestHeaders,
+    method,
+  };
   const state = {
     headers: {},
     statusCode: 200,
@@ -153,6 +159,9 @@ function createScriptContext(details, requestHeaders) {
     json,
     path: details.path,
     fullPath: details.fullPath,
+    forward(targetUrl) {
+      return forwardRequest(targetUrl, forwardRequestOptions);
+    },
     header: {
       set(name, value) {
         setHeaderValue(state.headers, String(name), String(value));
@@ -274,7 +283,90 @@ function getContentDisposition(downloadName) {
   return `attachment; filename="${safeName}"`;
 }
 
-async function normalizeScriptResult(result) {
+function getRedirectParts(redirectReturnValue) {
+  const spec = redirectReturnValue.slice('direct://'.length);
+  const separatorIndex = spec.indexOf('@');
+
+  if (separatorIndex <= 0) {
+    throw new Error(`Invalid direct redirect value: ${redirectReturnValue}`);
+  }
+
+  const statusCode = Number(spec.slice(0, separatorIndex));
+  const target = spec.slice(separatorIndex + 1).trim();
+
+  if (!Number.isInteger(statusCode) || statusCode < 300 || statusCode > 399 || !target) {
+    throw new Error(`Invalid direct redirect value: ${redirectReturnValue}`);
+  }
+
+  return {
+    statusCode,
+    target,
+  };
+}
+
+async function normalizeProtocolStringResult(result, forwardRequestOptions) {
+  const value = result.trim();
+
+  if (value.startsWith('file://')) {
+    const { sourcePath, downloadName } = getDownloadParts(value);
+    const filePath = resolveMockFilePath(sourcePath);
+    const buffer = await fs.readFile(filePath);
+
+    return {
+      buffer,
+      bodyText: `[file download] ${sourcePath}`,
+      contentType: getContentType(filePath),
+      headers: {
+        'Content-Disposition': getContentDisposition(downloadName),
+      },
+      protocol: 'file',
+      statusCode: 200,
+    };
+  }
+
+  if (value.startsWith('image://')) {
+    const sourcePath = value.slice('image://'.length);
+    const filePath = resolveMockFilePath(sourcePath);
+    const buffer = await fs.readFile(filePath);
+
+    return {
+      buffer,
+      bodyText: `[image] ${sourcePath}`,
+      contentType: getContentType(filePath),
+      headers: {},
+      protocol: 'image',
+      statusCode: 200,
+    };
+  }
+
+  if (value.startsWith('direct://')) {
+    const { statusCode, target } = getRedirectParts(value);
+
+    return {
+      buffer: Buffer.from(''),
+      bodyText: `[redirect] ${target}`,
+      contentType: 'text/plain; charset=utf-8',
+      headers: {
+        Location: target,
+      },
+      protocol: 'direct',
+      statusCode,
+    };
+  }
+
+  if (value.startsWith('forward://')) {
+    const targetUrl = value.slice('forward://'.length).trim();
+    return forwardRequest(targetUrl, forwardRequestOptions);
+  }
+
+  return null;
+}
+
+async function normalizeScriptResult(result, forwardRequestOptions) {
+  if (isForwardResponse(result)) {
+    return result;
+  }
+
   if (Buffer.isBuffer(result)) {
     return {
       buffer: result,
@@ -285,32 +377,10 @@ async function normalizeScriptResult(result) {
   }
 
   if (typeof result === 'string') {
-    if (result.startsWith('file://')) {
-      const { sourcePath, downloadName } = getDownloadParts(result);
-      const filePath = resolveMockFilePath(sourcePath);
-      const buffer = await fs.readFile(filePath);
+    const protocolResult = await normalizeProtocolStringResult(result, forwardRequestOptions);
 
-      return {
-        buffer,
-        bodyText: `[file download] ${sourcePath}`,
-        contentType: getContentType(filePath),
-        headers: {
-          'Content-Disposition': getContentDisposition(downloadName),
-        },
-      };
-    }
-
-    if (result.startsWith('image://')) {
-      const sourcePath = result.slice('image://'.length);
-      const filePath = resolveMockFilePath(sourcePath);
-      const buffer = await fs.readFile(filePath);
-
-      return {
-        buffer,
-        bodyText: `[image] ${sourcePath}`,
-        contentType: getContentType(filePath),
-        headers: {},
-      };
+    if (protocolResult) {
+      return protocolResult;
     }
 
     return {
@@ -372,12 +442,17 @@ async function runMockScript(mockFile, details, requestBody, requestHeaders, met
     throw new Error('Mock script must define onRequest(request_body, headers, method, context)');
   }
 
-  const { context, state } = createScriptContext(details, requestHeaders);
+  const forwardRequestOptions = {
+    body: details.body,
+    headers: requestHeaders,
+    method,
+  };
+  const { context, state } = createScriptContext(details, requestHeaders, method);
   const result = await withTimeout(
     Promise.resolve(onRequest(requestBody, requestHeaders, method, context)),
     SCRIPT_TIMEOUT_MS
   );
-  const normalized = await normalizeScriptResult(result);
+  const normalized = await normalizeScriptResult(result, forwardRequestOptions);
   const responseHeaders = { ...normalized.headers };
 
   for (const [name, value] of Object.entries(state.headers)) {
@@ -387,10 +462,11 @@ async function runMockScript(mockFile, details, requestBody, requestHeaders, met
   return {
     ...normalized,
     headers: responseHeaders,
-    statusCode: state.statusCode,
+    statusCode: state.statusCode === 200 && normalized.statusCode ? normalized.statusCode : state.statusCode,
   };
 }
 
 module.exports = {
+  normalizeProtocolStringResult,
   runMockScript,
 };

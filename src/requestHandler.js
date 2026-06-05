@@ -4,7 +4,7 @@ const { setCorsHeaders } = require('./http');
 const { getHeaderValue, readMockResponseHeaders, setHeaderValue } = require('./mockHeaders');
 const { findMockFile, getMockContentType } = require('./mockResolver');
 const { getRequestBody, parseBody } = require('./requestBody');
-const { runMockScript } = require('./scriptRunner');
+const { normalizeProtocolStringResult, runMockScript } = require('./scriptRunner');
 
 function logRequestRecord(record) {
   console.log('--- Mock Request ---');
@@ -138,33 +138,47 @@ function createRequestHandler({ handleMockserverRoute, recordStore }) {
       }
 
       const mockBuffer = await fs.readFile(mockFile.filePath);
-      const responseBody = mockBuffer.toString('utf8');
+      const mockText = mockBuffer.toString('utf8');
+      const protocolResponse = await normalizeProtocolStringResult(mockText, {
+        body: body.text,
+        headers: req.headers,
+        method: req.method,
+      });
+      const responseBuffer = protocolResponse ? protocolResponse.buffer : mockBuffer;
+      const responseBody = protocolResponse ? protocolResponse.bodyText : mockText;
       const responseHeaders = {
-        'Content-Type': getMockContentType(mockBuffer),
+        'Content-Type': protocolResponse ? protocolResponse.contentType : getMockContentType(mockBuffer),
       };
 
       for (const [name, value] of Object.entries(mockHeaders.headers)) {
         setHeaderValue(responseHeaders, name, value);
       }
 
+      if (protocolResponse) {
+        for (const [name, value] of Object.entries(protocolResponse.headers)) {
+          setHeaderValue(responseHeaders, name, value);
+        }
+      }
+
+      const statusCode = protocolResponse ? protocolResponse.statusCode : 200;
       const record = {
         ...details,
         response: {
-          mode: 'mock-file',
-          statusCode: 200,
+          mode: protocolResponse ? `protocol:${protocolResponse.protocol}` : 'mock-file',
+          statusCode,
           contentType: getHeaderValue(responseHeaders, 'content-type'),
           headers: responseHeaders,
           headerFiles: mockHeaders.headerFiles,
           body: responseBody,
-          bodySize: mockBuffer.length,
+          bodySize: responseBuffer.length,
         },
       };
 
       logRequestRecord(record);
       recordStore.add(record);
-      res.statusCode = 200;
+      res.statusCode = statusCode;
       applyHeaders(res, responseHeaders);
-      sendBody(req, res, mockBuffer);
+      sendBody(req, res, responseBuffer);
       return;
     }
 

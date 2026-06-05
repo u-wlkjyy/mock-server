@@ -199,9 +199,15 @@ context.status.set(201)
 context.status.get()
 ```
 
-## 文件下载
+## 协议响应
 
-动态脚本可以返回 `file://`：
+以下协议既可以作为动态脚本的返回值，也可以直接写在 `.txt` mock 文件内容里。
+
+### 文件下载
+
+```text
+file://files/sample.txt@rename.txt
+```
 
 ```js
 function onRequest() {
@@ -215,9 +221,11 @@ function onRequest() {
 mock/files/sample.txt -> attachment 下载，下载名 rename.txt
 ```
 
-## 图片直出
+### 图片直出
 
-动态脚本可以返回 `image://`：
+```text
+image://images/sample.svg
+```
 
 ```js
 function onRequest() {
@@ -229,6 +237,61 @@ function onRequest() {
 
 ```text
 mock/images/sample.svg -> inline 图片响应
+```
+
+### 跳转
+
+```text
+direct://301@https://example.com
+direct://301@/xxx/111
+```
+
+含义：
+
+```text
+返回 301，并设置 Location
+```
+
+### 请求转发
+
+```text
+forward://https://example.com/api
+```
+
+含义：
+
+```text
+把当前请求的 method/header/body 转发到目标地址，并把目标响应返回给客户端
+```
+
+脚本里也可以使用 `context.forward()`：
+
+```js
+async function onRequest(request_body, headers, method, context) {
+  const response = await context.forward('https://example.com/api');
+  const data = response.json();
+
+  context.header.set('X-Upstream-Status', String(response.statusCode));
+  return data;
+}
+```
+
+如果要原样返回上游响应：
+
+```js
+function onRequest(request_body, headers, method, context) {
+  return context.forward('https://example.com/api');
+}
+```
+
+`context.forward()` 返回对象：
+
+```js
+response.statusCode
+response.headers
+response.header.get('content-type')
+response.text()
+response.json()
 ```
 
 ## Web UI

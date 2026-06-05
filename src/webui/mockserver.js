@@ -1,10 +1,103 @@
 (function () {
+  const TEMPLATE_GROUPS = {
+    static: [
+      {
+        value: 'json',
+        label: 'JSON',
+        content: '{\n  "ok": true\n}\n',
+      },
+      {
+        value: 'text',
+        label: '纯文本',
+        content: 'ok\n',
+      },
+      {
+        value: 'file',
+        label: '文件下载',
+        content: 'file://files/sample.txt@download.txt',
+      },
+      {
+        value: 'image',
+        label: '图片直出',
+        content: 'image://images/sample.png',
+      },
+      {
+        value: 'redirect',
+        label: '跳转',
+        content: 'direct://301@/target/path',
+      },
+      {
+        value: 'forward',
+        label: '转发',
+        content: 'forward://https://example.com/api',
+      },
+    ],
+    dynamic: [
+      {
+        value: 'json',
+        label: 'JSON 脚本',
+        content: [
+          'function onRequest(request_body, headers, method, context) {',
+          "  context.header.set('Content-Type', 'application/json; charset=utf-8');",
+          '  return {',
+          '    ok: true,',
+          '    method,',
+          '    query: context.query.all(),',
+          '    body: request_body,',
+          '  };',
+          '}',
+          '',
+        ].join('\n'),
+      },
+      {
+        value: 'text',
+        label: '文本脚本',
+        content: [
+          'function onRequest(request_body, headers, method, context) {',
+          "  context.header.set('X-Mock-Source', 'dynamic');",
+          "  return 'ok';",
+          '}',
+          '',
+        ].join('\n'),
+      },
+      {
+        value: 'forward',
+        label: '转发脚本',
+        content: [
+          'async function onRequest(request_body, headers, method, context) {',
+          "  const response = await context.forward('https://example.com/api');",
+          "  context.header.set('X-Upstream-Status', String(response.statusCode));",
+          '  return response.json();',
+          '}',
+          '',
+        ].join('\n'),
+      },
+      {
+        value: 'file',
+        label: '文件脚本',
+        content: [
+          'function onRequest(request_body, headers, method, context) {',
+          "  return 'file://files/sample.txt@download.txt';",
+          '}',
+          '',
+        ].join('\n'),
+      },
+    ],
+  };
+
+  const METHOD_SUFFIXES = ['get', 'post', 'put', 'patch', 'delete', 'options', 'head'];
+
   const state = {
     activeView: 'records',
+    isEditorDirty: false,
     mockFiles: [],
     records: [],
-    selectedMockPath: null,
+    searchText: '',
     selectedId: null,
+    selectedMockAccessPath: null,
+    selectedMockOpenPath: null,
+    selectedMockOriginContent: '',
+    selectedMockPath: null,
     socket: null,
     reconnectTimer: null,
   };
@@ -37,12 +130,20 @@
   const refreshMockFilesButton = document.getElementById('refreshMockFilesButton');
   const mockFileCount = document.getElementById('mockFileCount');
   const mockFilesList = document.getElementById('mockFilesList');
+  const mockSearchInput = document.getElementById('mockSearchInput');
+  const focusCreateButton = document.getElementById('focusCreateButton');
+  const createPreview = document.getElementById('createPreview');
   const createPathInput = document.getElementById('createPathInput');
   const createMethodSelect = document.getElementById('createMethodSelect');
   const createTypeSelect = document.getElementById('createTypeSelect');
+  const createTemplateSelect = document.getElementById('createTemplateSelect');
   const createMockButton = document.getElementById('createMockButton');
+  const selectedMockType = document.getElementById('selectedMockType');
   const selectedMockPath = document.getElementById('selectedMockPath');
+  const selectedAccessPath = document.getElementById('selectedAccessPath');
   const editorStatus = document.getElementById('editorStatus');
+  const copyMockUrlButton = document.getElementById('copyMockUrlButton');
+  const openMockUrlButton = document.getElementById('openMockUrlButton');
   const saveMockButton = document.getElementById('saveMockButton');
   const mockEditor = document.getElementById('mockEditor');
 
@@ -124,14 +225,14 @@
 
     if (!isRecordsView) {
       loadMockFiles().catch((error) => {
-        setEditorStatus(error.message, true);
+        setEditorStatus(error.message, 'error');
       });
     }
   }
 
-  function setEditorStatus(message, isError) {
+  function setEditorStatus(message, stateName) {
     editorStatus.textContent = message;
-    editorStatus.dataset.state = isError ? 'error' : 'idle';
+    editorStatus.dataset.state = stateName || 'idle';
   }
 
   function createCell(className, text) {
@@ -248,41 +349,195 @@
     responseBodyText.textContent = stringify(record.response && record.response.body) || '';
   }
 
-  function renderMockFiles() {
-    mockFilesList.replaceChildren();
-    mockFileCount.textContent = `${state.mockFiles.length} 个`;
+  function getFileInfo(filePath) {
+    const lowerPath = String(filePath || '').toLowerCase();
+    const info = {
+      accessPath: '',
+      method: 'ANY',
+      openPath: '',
+      type: '静态',
+      typeClass: 'file-badge-static',
+    };
 
-    if (!state.mockFiles.length) {
+    let basePath = String(filePath || '');
+
+    if (lowerPath.endsWith('.header.txt')) {
+      basePath = basePath.slice(0, -'.header.txt'.length);
+      info.type = 'Header';
+      info.typeClass = 'file-badge-header';
+    } else if (lowerPath.endsWith('.js')) {
+      basePath = basePath.slice(0, -'.js'.length);
+      info.type = '动态';
+      info.typeClass = 'file-badge-dynamic';
+    } else if (lowerPath.endsWith('.txt')) {
+      basePath = basePath.slice(0, -'.txt'.length);
+    }
+
+    const segments = basePath.split('/').filter(Boolean);
+    const lastSegment = segments[segments.length - 1] || '';
+    const dotParts = lastSegment.split('.');
+    const maybeMethod = dotParts.length > 1 ? dotParts[dotParts.length - 1].toLowerCase() : '';
+
+    const hasMethodSuffix = METHOD_SUFFIXES.includes(maybeMethod);
+
+    if (hasMethodSuffix) {
+      info.method = maybeMethod.toUpperCase();
+      dotParts.pop();
+      segments[segments.length - 1] = dotParts.join('.');
+    }
+
+    const displaySegments = [...segments];
+
+    if (segments[segments.length - 1] === 'index') {
+      segments.pop();
+    }
+
+    info.accessPath = `/${segments.join('/')}`;
+    info.openPath = `/${displaySegments.join('/')}`;
+
+    if (info.accessPath === '/') {
+      info.accessPath = '/';
+    }
+
+    if (info.openPath === '/') {
+      info.openPath = '/';
+    }
+
+    if (hasMethodSuffix && info.method !== 'GET') {
+      const methodLiteralSegments = [...displaySegments];
+      const lastIndex = methodLiteralSegments.length - 1;
+
+      if (lastIndex >= 0) {
+        methodLiteralSegments[lastIndex] = `${methodLiteralSegments[lastIndex]}.${maybeMethod}`;
+        info.openPath = `/${methodLiteralSegments.join('/')}`;
+      }
+    }
+
+    return info;
+  }
+
+  function getCreateRelativePath() {
+    const rawPath = createPathInput.value.trim();
+
+    if (!rawPath) {
+      return '';
+    }
+
+    const segments = rawPath.split('?')[0].replace(/^\/+/, '').split('/').filter(Boolean);
+
+    if (!segments.length) {
+      return '';
+    }
+
+    const type = createTypeSelect.value;
+    const method = createMethodSelect.value.toLowerCase();
+    const extension = type === 'dynamic' ? '.js' : '.txt';
+    const useIndex = rawPath.endsWith('/') || segments[segments.length - 1].toLowerCase() === 'index';
+    const baseSegments = useIndex
+      ? rawPath.endsWith('/')
+        ? segments.concat('index')
+        : segments.slice(0, -1).concat('index')
+      : segments;
+    const fileName = baseSegments[baseSegments.length - 1];
+    const directorySegments = baseSegments.slice(0, -1);
+    const methodSuffix = method === 'any' ? '' : `.${method}`;
+
+    return directorySegments.concat(`${fileName}${methodSuffix}${extension}`).join('/');
+  }
+
+  function updateCreatePreview() {
+    const relativePath = getCreateRelativePath();
+    createPreview.textContent = relativePath ? `将创建 mock/${relativePath}` : '输入路径后预览文件名';
+  }
+
+  function updateTemplateOptions() {
+    const templates = TEMPLATE_GROUPS[createTypeSelect.value] || TEMPLATE_GROUPS.static;
+    createTemplateSelect.replaceChildren();
+
+    for (const template of templates) {
+      const option = document.createElement('option');
+      option.value = template.value;
+      option.textContent = template.label;
+      createTemplateSelect.appendChild(option);
+    }
+  }
+
+  function getSelectedTemplateContent() {
+    const templates = TEMPLATE_GROUPS[createTypeSelect.value] || TEMPLATE_GROUPS.static;
+    const selected = templates.find((item) => item.value === createTemplateSelect.value) || templates[0];
+    return selected ? selected.content : '';
+  }
+
+  function getFilteredMockFiles() {
+    const searchText = state.searchText.trim().toLowerCase();
+
+    if (!searchText) {
+      return state.mockFiles;
+    }
+
+    return state.mockFiles.filter((file) => {
+      const info = getFileInfo(file.path);
+      return [file.path, info.accessPath, info.method, info.type].join(' ').toLowerCase().includes(searchText);
+    });
+  }
+
+  function renderMockFiles() {
+    const files = getFilteredMockFiles();
+    mockFilesList.replaceChildren();
+    mockFileCount.textContent = state.searchText
+      ? `${files.length} / ${state.mockFiles.length} 个`
+      : `${state.mockFiles.length} 个`;
+
+    if (!files.length) {
       const empty = document.createElement('div');
       empty.className = 'mock-files-empty';
-      empty.textContent = '暂无 mock 文件';
+      empty.textContent = state.searchText ? '没有匹配的 mock 文件' : '暂无 mock 文件';
       mockFilesList.appendChild(empty);
       return;
     }
 
-    for (const file of state.mockFiles) {
+    for (const file of files) {
+      const info = getFileInfo(file.path);
       const button = document.createElement('button');
       button.className = 'mock-file-item';
       button.type = 'button';
-      button.title = file.path;
+      button.title = `${file.path}\n${info.accessPath}`;
 
       if (file.path === state.selectedMockPath) {
         button.classList.add('is-selected');
       }
 
+      const topLine = document.createElement('div');
+      topLine.className = 'mock-file-line';
+
       const name = document.createElement('span');
       name.className = 'mock-file-name';
       name.textContent = file.path;
 
-      const meta = document.createElement('span');
-      meta.className = 'mock-file-meta';
-      meta.textContent = formatBodySize(file.size);
+      const size = document.createElement('span');
+      size.className = 'mock-file-meta';
+      size.textContent = formatBodySize(file.size);
 
-      button.appendChild(name);
-      button.appendChild(meta);
+      const bottomLine = document.createElement('div');
+      bottomLine.className = 'mock-file-line';
+
+      const access = document.createElement('span');
+      access.className = 'mock-file-subtitle';
+      access.textContent = `${info.method} ${info.accessPath}`;
+
+      const type = document.createElement('span');
+      type.className = `file-badge ${info.typeClass}`;
+      type.textContent = info.type;
+
+      topLine.appendChild(name);
+      topLine.appendChild(size);
+      bottomLine.appendChild(access);
+      bottomLine.appendChild(type);
+      button.appendChild(topLine);
+      button.appendChild(bottomLine);
       button.addEventListener('click', () => {
         openMockFile(file.path).catch((error) => {
-          setEditorStatus(error.message, true);
+          setEditorStatus(error.message, 'error');
         });
       });
       mockFilesList.appendChild(button);
@@ -313,15 +568,48 @@
     renderMockFiles();
   }
 
+  function setEditorDirty(isDirty) {
+    state.isEditorDirty = isDirty;
+
+    if (!state.selectedMockPath) {
+      saveMockButton.disabled = true;
+      saveMockButton.textContent = '保存';
+      return;
+    }
+
+    saveMockButton.disabled = false;
+    saveMockButton.textContent = isDirty ? '保存*' : '保存';
+
+    if (isDirty) {
+      setEditorStatus('未保存', 'dirty');
+    }
+  }
+
+  function updateSelectedFileUi(filePath) {
+    const info = filePath ? getFileInfo(filePath) : null;
+    state.selectedMockAccessPath = info ? info.accessPath : null;
+    state.selectedMockOpenPath = info ? info.openPath : null;
+
+    selectedMockPath.textContent = filePath || '未选择文件';
+    selectedMockPath.title = filePath || '';
+    selectedAccessPath.textContent = info ? `${info.method} ${info.accessPath}` : '--';
+    selectedAccessPath.title = info ? info.accessPath : '';
+    selectedMockType.textContent = info ? info.type : '--';
+    selectedMockType.className = `file-badge ${info ? info.typeClass : 'file-badge-muted'}`;
+    copyMockUrlButton.disabled = !info;
+    openMockUrlButton.disabled = !info;
+  }
+
   async function openMockFile(filePath) {
     const data = await requestJson(`/mockserver/mock-file?path=${encodeURIComponent(filePath)}`);
     state.selectedMockPath = data.path;
-    selectedMockPath.textContent = data.path;
-    selectedMockPath.title = data.path;
-    mockEditor.value = data.content || '';
+    state.selectedMockOriginContent = data.content || '';
+    mockEditor.value = state.selectedMockOriginContent;
     mockEditor.disabled = false;
     saveMockButton.disabled = false;
-    setEditorStatus('已加载', false);
+    updateSelectedFileUi(data.path);
+    setEditorDirty(false);
+    setEditorStatus('已加载', 'success');
     renderMockFiles();
   }
 
@@ -329,7 +617,7 @@
     const mockPath = createPathInput.value.trim();
 
     if (!mockPath) {
-      setEditorStatus('请输入路径', true);
+      setEditorStatus('请输入访问路径', 'error');
       createPathInput.focus();
       return;
     }
@@ -340,6 +628,7 @@
       const data = await requestJson('/mockserver/mock-file/create', {
         method: 'POST',
         body: JSON.stringify({
+          content: getSelectedTemplateContent(),
           mockPath,
           method: createMethodSelect.value,
           type: createTypeSelect.value,
@@ -348,7 +637,7 @@
 
       await loadMockFiles();
       await openMockFile(data.path);
-      setEditorStatus('已创建', false);
+      setEditorStatus('已创建并打开', 'success');
     } finally {
       createMockButton.disabled = false;
     }
@@ -372,13 +661,47 @@
 
       await loadMockFiles();
       state.selectedMockPath = data.path;
-      setEditorStatus('已保存', false);
-      saveMockButton.disabled = false;
+      state.selectedMockOriginContent = data.content || '';
+      updateSelectedFileUi(data.path);
+      setEditorDirty(false);
+      setEditorStatus('已保存', 'success');
       renderMockFiles();
     } catch (error) {
       saveMockButton.disabled = false;
       throw error;
     }
+  }
+
+  async function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+
+    const tempInput = document.createElement('textarea');
+    tempInput.value = text;
+    tempInput.style.position = 'fixed';
+    tempInput.style.left = '-9999px';
+    document.body.appendChild(tempInput);
+    tempInput.select();
+    document.execCommand('copy');
+    tempInput.remove();
+  }
+
+  function getSelectedAccessUrl() {
+    if (!state.selectedMockAccessPath) {
+      return '';
+    }
+
+    return `${window.location.origin}${state.selectedMockAccessPath}`;
+  }
+
+  function getSelectedOpenUrl() {
+    if (!state.selectedMockOpenPath && !state.selectedMockAccessPath) {
+      return '';
+    }
+
+    return `${window.location.origin}${state.selectedMockOpenPath || state.selectedMockAccessPath}`;
   }
 
   function addRecord(record) {
@@ -464,23 +787,67 @@
 
   refreshMockFilesButton.addEventListener('click', () => {
     loadMockFiles()
-      .then(() => setEditorStatus('已刷新', false))
-      .catch((error) => setEditorStatus(error.message, true));
+      .then(() => setEditorStatus('已刷新', 'success'))
+      .catch((error) => setEditorStatus(error.message, 'error'));
+  });
+
+  mockSearchInput.addEventListener('input', () => {
+    state.searchText = mockSearchInput.value;
+    renderMockFiles();
+  });
+
+  focusCreateButton.addEventListener('click', () => {
+    createPathInput.focus();
+    createPathInput.select();
+  });
+
+  createPathInput.addEventListener('input', updateCreatePreview);
+  createMethodSelect.addEventListener('change', updateCreatePreview);
+  createTypeSelect.addEventListener('change', () => {
+    updateTemplateOptions();
+    updateCreatePreview();
   });
 
   createMockButton.addEventListener('click', () => {
     createMockFile().catch((error) => {
-      setEditorStatus(error.message, true);
+      setEditorStatus(error.message, 'error');
       createMockButton.disabled = false;
     });
   });
 
+  mockEditor.addEventListener('input', () => {
+    setEditorDirty(mockEditor.value !== state.selectedMockOriginContent);
+  });
+
   saveMockButton.addEventListener('click', () => {
     saveMockFile().catch((error) => {
-      setEditorStatus(error.message, true);
+      setEditorStatus(error.message, 'error');
     });
   });
 
+  copyMockUrlButton.addEventListener('click', () => {
+    const url = getSelectedAccessUrl();
+
+    if (!url) {
+      return;
+    }
+
+    copyText(url)
+      .then(() => setEditorStatus('URL 已复制', 'success'))
+      .catch((error) => setEditorStatus(error.message, 'error'));
+  });
+
+  openMockUrlButton.addEventListener('click', () => {
+    const url = getSelectedOpenUrl();
+
+    if (url) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  });
+
+  updateTemplateOptions();
+  updateCreatePreview();
+  updateSelectedFileUi(null);
   loadRecords().catch(() => {
     renderRecords();
   });
